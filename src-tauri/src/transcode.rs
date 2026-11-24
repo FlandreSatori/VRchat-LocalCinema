@@ -589,11 +589,25 @@ pub fn build_args(
             args.extend(["-preset".into(), preset.to_string()]);
         }
         
-        // 质量参数: 硬件编码器需要映射 CRF → CQ/ICQ/QP
-        if let Some(ref mapper) = hw_mapper {
+        // 硬件 CQ 与 maxrate 并用时部分驱动忽略峰值约束；有限速时改用受限 VBR。
+        // SVT-AV1 的 -maxrate 不会约束 CRF 模式，需通过 mbr 限制最大码率并保留 CRF。
+        if let Some(maxrate) = &o.max_video_bitrate {
+            if hw_mapper.is_some() {
+                args.extend(["-rc:v".into(), "vbr".into()]);
+                if let Some(target) = target_bitrate_below_cap(maxrate, 0.8) {
+                    args.extend(["-b:v".into(), target]);
+                }
+            } else if vmode == "av1" {
+                args.extend(["-svtav1-params".into(), format!("mbr={}:mbr-overshoot-pct=0", maxrate)]);
+                let crf = o.crf.unwrap_or(20).min(63);
+                args.extend(["-crf".into(), crf.to_string()]);
+            } else {
+                let crf = o.crf.unwrap_or(20).min(51);
+                args.extend(["-crf".into(), crf.to_string()]);
+            }
+        } else if let Some(ref mapper) = hw_mapper {
             let crf = o.crf.unwrap_or(20).min(51);
-            let quality_args = mapper.map_quality_args(crf);
-            args.extend(quality_args);
+            args.extend(mapper.map_quality_args(crf));
         } else {
             let crf = o.crf.unwrap_or(20).min(51);
             args.extend(["-crf".into(), crf.to_string()]);
@@ -614,10 +628,14 @@ pub fn build_args(
             args.extend(["-pix_fmt".into(), pix_mapped]);
         }
         if let Some(maxrate) = &o.max_video_bitrate {
-            args.extend(["-maxrate".into(), maxrate.clone()]);
+            if !(vmode == "av1" && hw_mapper.is_none()) {
+                args.extend(["-maxrate".into(), maxrate.clone()]);
+            }
         }
         if let Some(bufsize) = &o.video_buffer_size {
-            args.extend(["-bufsize".into(), bufsize.clone()]);
+            if !(vmode == "av1" && hw_mapper.is_none()) {
+                args.extend(["-bufsize".into(), bufsize.clone()]);
+            }
         }
         if let Some(gop) = o.keyframe_interval.filter(|g| *g > 0) {
             args.extend(["-g".into(), gop.to_string()]);
@@ -683,6 +701,22 @@ pub fn build_args(
     args
 }
 
+fn target_bitrate_below_cap(cap: &str, ratio: f64) -> Option<String> {
+    let value = cap.trim().to_ascii_lowercase();
+    let (number, multiplier, suffix) = if let Some(n) = value.strip_suffix('k') {
+        (n, 1000.0, "k")
+    } else if let Some(n) = value.strip_suffix('m') {
+        (n, 1_000_000.0, "k")
+    } else {
+        (value.as_str(), 1.0, "")
+    };
+    let target = number.parse::<f64>().ok()? * multiplier * ratio;
+    (target.is_finite() && target >= 1.0).then(|| {
+        if suffix == "k" { format!("{}k", (target / 1000.0).round() as u64) }
+        else { (target.round() as u64).to_string() }
+    })
+}
+
 /// 抽出字幕流到临时文件时，按字幕编码选择容器扩展名（文本字幕统一用 srt / ass）
 pub fn subtitle_ext(codec: &str) -> &'static str {
     match codec {
@@ -740,6 +774,41 @@ mod tests {
         assert!(joined.contains("-maxrate 6000k"));
         assert!(joined.contains("-bufsize 12000k"));
         assert!(joined.contains("-g 120 -keyint_min 120 -sc_threshold 0"));
+    }
+
+    #[test]
+    fn hardware_vbv_uses_bitrate_mode_instead_of_cq_mode() {
+        let mut o = base();
+        o.max_video_bitrate = Some("8m".into());
+        o.video_buffer_size = Some("8m".into());
+        let caps = HwAccelCapabilities {
+            h264: vec!["h264_nvenc".into()],
+            ..Default::default()
+        };
+        let args = build_args("in.mkv", &PathBuf::from("out.mp4"), &o, None, None, None, &caps, EncoderPreference::Nvenc, None);
+        let joined = args.join(" ");
+        assert!(joined.contains("-rc:v vbr -b:v 6400k"), "{}", joined);
+        assert!(joined.contains("-maxrate 8m -bufsize 8m"), "{}", joined);
+        assert!(!joined.contains("-cq:v"), "CQ mode can ignore the requested VBV cap: {}", joined);
+    }
+
+    #[test]
+    fn software_av1_peak_limit_uses_svt_mbr_with_crf() {
+        let mut o = base();
+        o.video_mode = Some("av1".into());
+        o.max_video_bitrate = Some("8m".into());
+        o.video_buffer_size = Some("8m".into());
+        let args = build_args("in.mkv", &PathBuf::from("out.mp4"), &o, None, None, None, &HwAccelCapabilities::default(), EncoderPreference::Software, None);
+        let joined = args.join(" ");
+        assert!(joined.contains("-svtav1-params mbr=8m:mbr-overshoot-pct=0 -crf 20"), "{}", joined);
+        assert!(!joined.contains("-maxrate"), "SVT-AV1 uses mbr instead of generic VBV options: {}", joined);
+    }
+
+    #[test]
+    fn target_bitrate_is_scaled_below_cap() {
+        assert_eq!(target_bitrate_below_cap("8m", 0.8).as_deref(), Some("6400k"));
+        assert_eq!(target_bitrate_below_cap("6000k", 0.8).as_deref(), Some("4800k"));
+        assert_eq!(target_bitrate_below_cap("bad", 0.8), None);
     }
 
     #[test]

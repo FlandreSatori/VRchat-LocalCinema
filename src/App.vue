@@ -474,7 +474,7 @@ onUnmounted(() => {
 
     <Dialog :open="copyReminder.open" title="建议压制后分享" :description="copyReminder.item?.title" @update:open="copyReminder.open = $event">
       <div class="space-y-4">
-        <p class="text-sm leading-relaxed">该视频平均总码率 <strong>{{ copyReminder.bitrate.toFixed(2) }} Mbps</strong>，高于历史最大上传速率的 70% 阈值。历史最大上传速率 {{ copyReminder.baseline.toFixed(2) }} Mbps，提醒阈值 {{ copyReminder.threshold.toFixed(2) }} Mbps。</p>
+        <p class="text-sm leading-relaxed">该视频平均总码率 <strong>{{ copyReminder.bitrate.toFixed(2) }} Mbps</strong>，高于历史最大上传速率的 50% 阈值。历史最大上传速率 {{ copyReminder.baseline.toFixed(2) }} Mbps，提醒阈值 {{ copyReminder.threshold.toFixed(2) }} Mbps。</p>
         <div class="flex justify-end gap-2">
           <Button variant="outline" @click="copyReminder.open = false">稍后</Button>
           <Button :disabled="copyReminder.busy" @click="compressFromReminder">{{ copyReminder.busy ? '正在加入…' : '一键压制' }}</Button>

@@ -15,6 +15,7 @@ import {
   type TranscodeOptions,
 } from '../lib/api'
 import { toast, errMsg } from '../lib/toast'
+import { settingsCache } from '../lib/store'
 
 const props = defineProps<{
   open: boolean
@@ -62,6 +63,8 @@ const audioBitrate = ref('192k')
 const audioChannels = ref('0')
 const audioSampleRate = ref('0')
 const faststart = ref('on')
+/// 视频峰值码率上限；关闭表示不启用 VBV 限制
+const maxVideoBitrate = ref('off')
 /// 已存在产物时是否覆盖：'yes' | 'no'（统一用下拉，避免引入开关组件）
 const overwrite = ref('no')
 
@@ -255,6 +258,29 @@ const faststartOptions: SelectOption[] = [
   { value: 'on', label: '开启（推荐，网络播放更流畅）' },
   { value: 'off', label: '关闭' },
 ]
+const maxVideoBitrateOptions = computed<SelectOption[]>(() => {
+  const options: SelectOption[] = [
+    { value: 'off', label: '不限制（按 CRF 控制）' },
+    { value: '4000k', label: '4 Mbps' },
+    { value: '6000k', label: '6 Mbps' },
+    { value: '8000k', label: '8 Mbps' },
+    { value: '12000k', label: '12 Mbps' },
+    { value: '16000k', label: '16 Mbps' },
+  ]
+  if (maxVideoBitrate.value !== 'off' && !options.some(option => option.value === maxVideoBitrate.value)) {
+    const kbps = Number(maxVideoBitrate.value.replace(/k$/i, ''))
+    const label = Number.isFinite(kbps) ? `${(kbps / 1000).toFixed(kbps % 1000 ? 3 : 0)} Mbps（设置中的默认值）` : maxVideoBitrate.value
+    options.splice(1, 0, { value: maxVideoBitrate.value, label })
+  }
+  return options
+})
+
+watch(() => props.item?.id, () => {
+  const height = props.item?.height ?? 0
+  const settings = settingsCache.value
+  const mbps = settings ? (height > 0 && height <= 720 ? settings.streaming720pBitrateMbps : settings.streaming1080pBitrateMbps) : 8
+  maxVideoBitrate.value = `${Math.round(mbps * 1000)}k`
+}, { immediate: true })
 const overwriteOptions: SelectOption[] = [
   { value: 'no', label: '不覆盖（生成新文件）' },
   { value: 'yes', label: '覆盖已有产物' },
@@ -280,6 +306,7 @@ function applyStrategy(s: string) {
       resolution.value = 'original'
     }
     audioMode.value = currentAudio()?.copyable ? 'copy' : 'aac'
+    if (videoMode.value !== 'copy') preset.value = 'fast'
   } else if (s === 'audio') {
     videoMode.value = 'copy'
     audioMode.value = 'aac'
@@ -310,6 +337,7 @@ watch(
     audioChannels,
     audioSampleRate,
     faststart,
+    maxVideoBitrate,
   ],
   () => {
     if (!applying) strategy.value = 'custom'
@@ -413,6 +441,10 @@ function collect(): TranscodeOptions {
     audioChannels: Number(audioChannels.value),
     audioSampleRate: Number(audioSampleRate.value),
     faststart: faststart.value === 'on',
+    maxVideoBitrate: videoMode.value === 'copy' || maxVideoBitrate.value === 'off' ? null : maxVideoBitrate.value,
+    videoBufferSize: videoMode.value === 'copy' || maxVideoBitrate.value === 'off'
+      ? null
+      : `${Number(maxVideoBitrate.value.replace(/k$/i, ''))}k`,
   }
 }
 
@@ -576,6 +608,11 @@ async function submit() {
           <div>
             <div class="mb-1 text-xs font-medium text-muted-foreground">画质（CRF）</div>
             <Select v-model="crf" :options="crfOptions" />
+          </div>
+          <div>
+            <div class="mb-1 text-xs font-medium text-muted-foreground">峰值码率上限</div>
+            <Select v-model="maxVideoBitrate" :options="maxVideoBitrateOptions" :disabled="videoMode === 'copy'" />
+            <p class="mt-1 text-xs text-muted-foreground">仅对视频重编码生效；限制越低，网络突发越小。设置上限后，复杂画面可能因限峰而降低画质。</p>
           </div>
           <div>
             <div class="mb-1 text-xs font-medium text-muted-foreground">分辨率</div>

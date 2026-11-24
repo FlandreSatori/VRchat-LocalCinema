@@ -97,6 +97,14 @@ fn default_streaming_1080p_bitrate_mbps() -> f64 {
     8.0
 }
 
+fn default_streaming_crf() -> u32 {
+    28
+}
+
+fn default_streaming_preset() -> String {
+    "fast".to_string()
+}
+
 /// EasyTier 组网配置，对应 easytier-core 的命令行参数
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -240,6 +248,12 @@ pub struct Settings {
     /// 一键压制 1080p 峰值码率（Mbps，范围 1-100，保留两位小数）
     #[serde(default = "default_streaming_1080p_bitrate_mbps", rename = "streaming1080pBitrateMbps")]
     pub streaming_1080p_bitrate_mbps: f64,
+    /// 一键压制默认 CRF（0-51，越小越清晰）
+    #[serde(default = "default_streaming_crf", rename = "streamingCrf")]
+    pub streaming_crf: u32,
+    /// 一键压制默认编码预设（ultrafast … veryslow）
+    #[serde(default = "default_streaming_preset", rename = "streamingPreset")]
+    pub streaming_preset: String,
     /// 转码时优先使用的编码器类型：auto（自动检测）/ nvenc / qsv / amf / software（强制软编）
     /// 未设置时不写入配置，前端按默认值「自动检测」展示
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -277,6 +291,8 @@ impl Default for Settings {
             disable_power_throttling: default_disable_power_throttling(),
             streaming_720p_bitrate_mbps: default_streaming_720p_bitrate_mbps(),
             streaming_1080p_bitrate_mbps: default_streaming_1080p_bitrate_mbps(),
+            streaming_crf: default_streaming_crf(),
+            streaming_preset: default_streaming_preset(),
             encoder_preference: None,
             easytier: EasytierConfig::default(),
             frp: FrpConfig::default(),

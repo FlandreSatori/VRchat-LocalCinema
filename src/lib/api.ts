@@ -14,6 +14,8 @@ export interface TrafficPoint {
   durationMs: number
   uploadBytes: number
   downloadBytes: number
+  localUploadBytes: number
+  localDownloadBytes: number
   sessionId: string
 }
 export interface TrafficStats {
@@ -91,10 +93,14 @@ export interface Settings {
   streamBufferKb: number
   /** 禁用电源节流（Windows EcoQoS 豁免），默认开启 */
   disablePowerThrottling: boolean
-  /** 一键压制 720p 峰值码率（Mbps，范围 1-100，保留两位小数） */
+  /** 一键压制默认参数：720p 峰值码率（Mbps，范围 1-100，保留两位小数） */
   streaming720pBitrateMbps: number
-  /** 一键压制 1080p 峰值码率（Mbps，范围 1-100，保留两位小数） */
+  /** 一键压制默认参数：1080p 峰值码率（Mbps，范围 1-100，保留两位小数） */
   streaming1080pBitrateMbps: number
+  /** 一键压制默认 CRF */
+  streamingCrf: number
+  /** 一键压制默认编码预设 */
+  streamingPreset: string
   /** 转码时优先使用的编码器类型：auto / nvenc / qsv / amf / software */
   encoderPreference?: 'auto' | 'nvenc' | 'qsv' | 'amf' | 'software'
   easytier: EasytierConfig
@@ -120,6 +126,8 @@ export interface MediaItem {
   audioCodec: string | null
   audioSampleRate: number | null
   audioChannels: number | null
+  videoAvgBitrateMbps: number | null
+  videoPeakBitrateMbps: number | null
   compatStatus: CompatStatus | null
   compatReason: string | null
   compatResolved: boolean
@@ -463,15 +471,17 @@ export function transcodeMedia(
 export function transcodeStreamingCopy(
   id: string,
   resolution: 'original' | '1080',
-  maxrateMbps: number
+  maxrateMbps: number,
+  crf = 28,
+  preset = 'fast'
 ): Promise<ConvertTask> {
   const kbps = Math.max(1, Math.round(maxrateMbps * 1000))
   return invoke('transcode_media', {
     id, overwrite: false, options: {
       videoMode: 'av1', audioMode: 'aac', includeAudio: true, subtitleMode: 'drop',
-      resolution, crf: 24, preset: '8', pixFmt: 'yuv420p',
+      resolution, crf, preset, pixFmt: 'yuv420p',
       audioBitrate: '160k', audioChannels: 2, faststart: true,
-      maxVideoBitrate: `${kbps}k`, videoBufferSize: `${kbps * 2}k`,
+      maxVideoBitrate: `${kbps}k`, videoBufferSize: `${kbps}k`,
     } satisfies TranscodeOptions,
   })
 }

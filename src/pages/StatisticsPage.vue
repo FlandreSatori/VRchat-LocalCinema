@@ -18,15 +18,6 @@ const pad = { left: 48, right: 16, top: 20, bottom: 38 }
 
 const points = computed(() => {
   const source = stats.value?.points ?? []
-  if (range.value === '1h') {
-    const bySession = new Map<string, TrafficPoint[]>()
-    for (const point of source) {
-      const session = bySession.get(point.sessionId) ?? []
-      session.push(point)
-      bySession.set(point.sessionId, session)
-    }
-    return [...bySession.values()].flatMap(session => session.length <= 600 ? session : session.filter((_, i) => i % Math.ceil(session.length / 600) === 0)).sort((a, b) => a.timestamp - b.timestamp)
-  }
   const bySession = new Map<string, TrafficPoint[]>()
   for (const point of source) {
     const session = bySession.get(point.sessionId) ?? []
@@ -34,25 +25,28 @@ const points = computed(() => {
     bySession.set(point.sessionId, session)
   }
   const result: TrafficPoint[] = []
-  const targetPerSession = range.value === 'all' ? 600 : Math.ceil(600 / bySession.size)
+  const allPoints = source
+  const firstPointMs = allPoints.reduce((value, p) => Math.min(value, p.timestamp), Number.POSITIVE_INFINITY)
+  const lastPointMs = allPoints.reduce((value, p) => Math.max(value, p.timestamp), 0)
+  const spanMs = allPoints.length ? lastPointMs - firstPointMs : 0
+  const bucketMs = range.value === '1h' ? 30_000 : range.value === '24h' ? 300_000 : Math.max(60_000, Math.ceil(spanMs / 600 / 60_000) * 60_000)
   for (const session of bySession.values()) {
-    if (session.length <= targetPerSession) {
-      result.push(...session)
-      continue
+    const buckets = new Map<number, TrafficPoint>()
+    for (const point of session) {
+      const start = Math.floor(point.timestamp / bucketMs) * bucketMs
+      const current = buckets.get(start)
+      if (current) {
+        current.durationMs = bucketMs
+        current.uploadBytes += point.uploadBytes
+        current.downloadBytes += point.downloadBytes
+        current.localUploadBytes += point.localUploadBytes
+        current.localDownloadBytes += point.localDownloadBytes
+      } else {
+        buckets.set(start, { ...point, timestamp: start, durationMs: bucketMs })
+      }
     }
-    const bucketSize = Math.ceil(session.length / targetPerSession)
-    for (let i = 0; i < session.length; i += bucketSize) {
-      const bucket = session.slice(i, i + bucketSize)
-      const duration = bucket.reduce((sum, p) => sum + p.durationMs, 0)
-      if (!duration) continue
-      result.push({
-        ...bucket[0],
-        durationMs: duration,
-        uploadBytes: bucket.reduce((sum, p) => sum + p.uploadBytes, 0),
-        downloadBytes: bucket.reduce((sum, p) => sum + p.downloadBytes, 0),
-        localUploadBytes: bucket.reduce((sum, p) => sum + p.localUploadBytes, 0),
-        localDownloadBytes: bucket.reduce((sum, p) => sum + p.localDownloadBytes, 0),
-      })
+    for (const bucket of buckets.values()) {
+      if (bucket.durationMs > 0) result.push(bucket)
     }
   }
   return result.sort((a, b) => a.timestamp - b.timestamp)
@@ -63,11 +57,7 @@ const plotted = computed(() => {
   const plotW = width - pad.left - pad.right
   const plotH = height - pad.top - pad.bottom
   // 计算对外上传速率（总上传 - 本机上传）作为 Y 轴最大值的参考
-  const max = Math.max(1, points.value.reduce((value, p) => {
-    const remoteUpload = (p.uploadBytes - p.localUploadBytes) * 8 / p.durationMs / 1000
-    const download = p.downloadBytes * 8 / p.durationMs / 1000
-    return Math.max(value, remoteUpload, download)
-  }, 0))
+  const max = yMax.value
   const firstTimestamp = points.value[0]?.timestamp ?? 0
   const lastTimestamp = points.value[n - 1]?.timestamp ?? firstTimestamp
   return points.value.map(p => {
@@ -83,11 +73,20 @@ const plotted = computed(() => {
   })
 })
 
-const yMax = computed(() => Math.max(1, plotted.value.reduce((value, p) => {
-  const remoteUpload = p.remoteUploadBytes * 8 / p.durationMs / 1000
-  const download = p.downloadBytes * 8 / p.durationMs / 1000
-  return Math.max(value, remoteUpload, download)
-}, 0)))
+const yMax = computed(() => {
+  const max = Math.max(0, points.value.reduce((value, p) => {
+    const remoteUpload = (p.uploadBytes - p.localUploadBytes) * 8 / p.durationMs / 1000
+    const download = p.downloadBytes * 8 / p.durationMs / 1000
+    const localUpload = p.localUploadBytes * 8 / p.durationMs / 1000
+    return Math.max(value, remoteUpload, download, localUpload)
+  }, 0))
+  if (max <= 0) return 1
+  const rawStep = max / 3
+  const magnitude = 10 ** Math.floor(Math.log10(rawStep))
+  const normalized = rawStep / magnitude
+  const step = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find(value => value >= normalized) ?? 10
+  return step * magnitude * 3
+})
 const yTicks = computed(() => [0, 1, 2, 3].map(i => yMax.value * (3 - i) / 3))
 const segments = computed(() => {
   const out: { session: string; points: typeof plotted.value }[] = []
@@ -152,7 +151,7 @@ onUnmounted(() => { disposed = true; generation++; if (timer) clearInterval(time
       <Card class="p-4">
         <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-4 text-xs"><span class="flex items-center gap-1.5"><i class="h-2 w-2 rounded-full bg-primary"/>对外上传 Mbps</span><span class="flex items-center gap-1.5"><i class="h-2 w-2 rounded-full bg-emerald-500"/>下载 Mbps</span><span class="flex items-center gap-1.5"><i class="h-2 w-2 rounded-full bg-amber-500"/>本机上传 Mbps</span></div>
-          <div class="text-xs text-muted-foreground">历史最大上传速率 {{ stats.uploadBaselineMbps.toFixed(2) }} Mbps · 提醒阈值 {{ (stats.uploadBaselineMbps * .7).toFixed(2) }} Mbps</div>
+          <div class="text-xs text-muted-foreground">历史最大上传速率 {{ stats.uploadBaselineMbps.toFixed(2) }} Mbps · 提醒阈值 {{ (stats.uploadBaselineMbps * .5).toFixed(2) }} Mbps</div>
         </div>
         <div v-if="!plotted.length" class="flex h-64 items-center justify-center text-sm text-muted-foreground">所选区间暂无有效流量样本</div>
         <div v-else class="relative overflow-x-auto">

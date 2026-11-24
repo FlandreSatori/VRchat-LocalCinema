@@ -21,6 +21,10 @@ pub struct ProbeInfo {
     pub audio_codec: Option<String>,
     pub audio_sample_rate: Option<u64>,
     pub audio_channels: Option<u32>,
+    /// 视频轨平均码率（Mbps）
+    pub video_avg_bitrate_mbps: Option<f64>,
+    /// 视频轨 1 秒窗口峰值码率（Mbps）
+    pub video_peak_bitrate_mbps: Option<f64>,
     pub video_streams: usize,
     pub audio_streams: usize,
     pub duration_ms: Option<u64>,
@@ -180,6 +184,9 @@ pub fn parse_probe(json: &serde_json::Value) -> ProbeInfo {
                             .map(|s| s.to_ascii_lowercase());
                         info.width = s.get("width").and_then(|v| v.as_u64()).map(|v| v as u32);
                         info.height = s.get("height").and_then(|v| v.as_u64()).map(|v| v as u32);
+                        info.video_avg_bitrate_mbps = s.get("bit_rate").and_then(|v| v.as_str())
+                            .and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite() && *v > 0.0)
+                            .map(|v| v / 1_000_000.0);
                         let depth = s
                             .get("bits_per_raw_sample")
                             .and_then(|v| v.as_str())

@@ -200,7 +200,7 @@ export async function transcodeStreamingItem(item: MediaItem): Promise<ConvertTa
   const h = item.height ?? 0
   const resolution: 'original' | '1080' = h > 1080 ? '1080' : 'original'
   const mbps = h > 0 && h <= 720 ? settings.streaming720pBitrateMbps : settings.streaming1080pBitrateMbps
-  return transcodeStreamingCopy(item.id, resolution, mbps)
+  return transcodeStreamingCopy(item.id, resolution, mbps, settings.streamingCrf, settings.streamingPreset)
 }
 
 export async function importMediaPaths(paths: string[]): Promise<MediaItem[]> {

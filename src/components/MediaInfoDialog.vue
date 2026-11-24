@@ -32,6 +32,8 @@ const rows = computed(() => {
     },
     { label: '像素格式', value: it.pixFmt ?? '未知' },
     { label: '视频位深', value: it.bitDepth != null ? `${it.bitDepth}-bit` : '未知' },
+    { label: '视频平均码率', value: it.videoAvgBitrateMbps != null ? `${it.videoAvgBitrateMbps.toFixed(2)} Mbps` : '未知' },
+    { label: '视频峰值码率（1 秒）', value: it.videoPeakBitrateMbps != null ? `${it.videoPeakBitrateMbps.toFixed(2)} Mbps` : '未知' },
     { label: '音频编码', value: it.audioCodec ?? '未知' },
     {
       label: '采样率',

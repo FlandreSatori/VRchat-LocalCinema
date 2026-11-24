@@ -106,6 +106,8 @@ pub struct MediaItem {
     pub audio_codec: Option<String>,
     pub audio_sample_rate: Option<u64>,
     pub audio_channels: Option<u32>,
+    pub video_avg_bitrate_mbps: Option<f64>,
+    pub video_peak_bitrate_mbps: Option<f64>,
     /// supported / unsupported；None 表示尚未探测
     pub compat_status: Option<String>,
     pub compat_reason: Option<String>,
@@ -199,6 +201,8 @@ impl Db {
             "ALTER TABLE media ADD COLUMN audio_codec TEXT",
             "ALTER TABLE media ADD COLUMN audio_sample_rate INTEGER",
             "ALTER TABLE media ADD COLUMN audio_channels INTEGER",
+            "ALTER TABLE media ADD COLUMN video_avg_bitrate_mbps REAL",
+            "ALTER TABLE media ADD COLUMN video_peak_bitrate_mbps REAL",
             "ALTER TABLE media ADD COLUMN compat_status TEXT",
             "ALTER TABLE media ADD COLUMN compat_reason TEXT",
             "ALTER TABLE media ADD COLUMN compat_resolved INTEGER NOT NULL DEFAULT 0",
@@ -363,6 +367,8 @@ impl Db {
             audio_channels: row
                 .get::<_, Option<i64>>("audio_channels")?
                 .map(|v| v as u32),
+            video_avg_bitrate_mbps: row.get("video_avg_bitrate_mbps")?,
+            video_peak_bitrate_mbps: row.get("video_peak_bitrate_mbps")?,
             compat_status: row.get("compat_status")?,
             compat_reason: row.get("compat_reason")?,
             compat_resolved: row.get::<_, Option<i64>>("compat_resolved")?.unwrap_or(0) != 0,
@@ -380,7 +386,7 @@ impl Db {
         })
     }
 
-    const SELECT: &'static str = "SELECT id, title, file_name, file_path, file_size, duration_ms, format, thumbnail, hash, container, video_codec, pix_fmt, bit_depth, width, height, audio_codec, audio_sample_rate, audio_channels, compat_status, compat_reason, compat_resolved, hls_playlist, folder_id, source_media_id, segment_index, source_url, source_kind, status, added_at, updated_at FROM media";
+    const SELECT: &'static str = "SELECT id, title, file_name, file_path, file_size, duration_ms, format, thumbnail, hash, container, video_codec, pix_fmt, bit_depth, width, height, audio_codec, audio_sample_rate, audio_channels, video_avg_bitrate_mbps, video_peak_bitrate_mbps, compat_status, compat_reason, compat_resolved, hls_playlist, folder_id, source_media_id, segment_index, source_url, source_kind, status, added_at, updated_at FROM media";
 
     pub fn get(&self, id: &str) -> AppResult<Option<MediaItem>> {
         let mut stmt = self
@@ -492,9 +498,11 @@ impl Db {
                     audio_codec = ?12,
                     audio_sample_rate = ?13,
                     audio_channels = ?14,
-                    compat_status = ?15,
-                    compat_reason = ?16,
-                    updated_at = ?17
+                    video_avg_bitrate_mbps = ?15,
+                    video_peak_bitrate_mbps = ?16,
+                    compat_status = ?17,
+                    compat_reason = ?18,
+                    updated_at = ?19
                  WHERE id = ?1",
                 params![
                     id,
@@ -511,6 +519,8 @@ impl Db {
                     info.audio_codec,
                     info.audio_sample_rate.map(|v| v as i64),
                     info.audio_channels.map(|v| v as i64),
+                    info.video_avg_bitrate_mbps,
+                    info.video_peak_bitrate_mbps,
                     if compat.supported {
                         COMPAT_SUPPORTED
                     } else {

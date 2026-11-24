@@ -370,7 +370,14 @@ fn spawn_probe_task(app: AppHandle, id: String) {
         let probe = if let Some(ffprobe) = &ffprobe {
             match thumbnail::probe_media_json(ffprobe, &file_path).await {
                 Ok(json) => {
-                    let info = compat::parse_probe(&json);
+                    let mut info = compat::parse_probe(&json);
+                    match thumbnail::probe_video_bitrate(ffprobe, &file_path).await {
+                        Ok((avg, peak)) => {
+                            if avg.is_some() { info.video_avg_bitrate_mbps = avg; }
+                            info.video_peak_bitrate_mbps = peak;
+                        }
+                        Err(e) => tracing::debug!("视频峰值码率探测失败 {}: {}", file_path.display(), e),
+                    }
                     let result = compat::evaluate(&info);
                     Some((info, result))
                 }

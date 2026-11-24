@@ -4,7 +4,7 @@ import { transcodeStreamingItem, tunnelStore, frpStore, lanListenAvailable, sett
 import { getUploadBaseline } from './api'
 import { toast, errMsg } from './toast'
 
-export const copyReminder = reactive({ open: false, busy: false, item: null as MediaItem | null, bitrate: 0, baseline: 10, threshold: 7 })
+export const copyReminder = reactive({ open: false, busy: false, item: null as MediaItem | null, bitrate: 0, baseline: 10, threshold: 5 })
 let reminderPending = false
 
 export async function maybeRemindAfterCopy(item: MediaItem, mode: 'localhost' | 'lan' | 'tunnel', actualItem = item) {
@@ -19,11 +19,11 @@ export async function maybeRemindAfterCopy(item: MediaItem, mode: 'localhost' | 
       if (Number.isFinite(configuredBaseline) && configuredBaseline > 0) baseline = configuredBaseline
     } catch { /* default baseline */ }
     const bitrate = actualItem.fileSize * 8 / (actualItem.durationMs * 1000)
-    if (bitrate <= baseline * 0.7) return
+    if (bitrate <= baseline * 0.5) return
     copyReminder.item = item
     copyReminder.bitrate = bitrate
     copyReminder.baseline = baseline
-    copyReminder.threshold = baseline * 0.7
+    copyReminder.threshold = baseline * 0.5
     copyReminder.open = true
   } finally {
     reminderPending = false

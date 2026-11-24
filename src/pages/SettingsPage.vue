@@ -70,6 +70,8 @@ const form = reactive<Settings>({
   disablePowerThrottling: true,
   streaming720pBitrateMbps: 4,
   streaming1080pBitrateMbps: 8,
+  streamingCrf: 28,
+  streamingPreset: 'fast',
   encoderPreference: 'auto',
   easytier: {
     protocols: ['tcp', 'ws'],
@@ -323,6 +325,11 @@ function setBitrate(key: 'streaming720pBitrateMbps' | 'streaming1080pBitrateMbps
   if (raw.trim() === '') return
   form[key] = clampBitrate(Number(raw))
 }
+function setStreamingCrf(raw: string) {
+  if (raw.trim() === '') return
+  const value = Number(raw)
+  form.streamingCrf = Number.isFinite(value) ? Math.min(51, Math.max(0, Math.round(value))) : 28
+}
 
 async function pickExe(title: string): Promise<string | null> {
   const selected = await open({
@@ -420,6 +427,7 @@ async function persist() {
   }
   form.streaming720pBitrateMbps = clampBitrate(form.streaming720pBitrateMbps)
   form.streaming1080pBitrateMbps = clampBitrate(form.streaming1080pBitrateMbps)
+  form.streamingCrf = Number.isFinite(form.streamingCrf) ? Math.min(51, Math.max(0, Math.round(form.streamingCrf))) : 28
   saving.value = true
   // 保存很快（仅写配置）时不打扰；只有重启 HTTP 服务等耗时操作才显示遮罩
   const slow = window.setTimeout(() => {
@@ -469,6 +477,7 @@ async function reset() {
     Object.assign(form, s)
     form.streaming720pBitrateMbps = clampBitrate(form.streaming720pBitrateMbps)
     form.streaming1080pBitrateMbps = clampBitrate(form.streaming1080pBitrateMbps)
+    form.streamingCrf = Number.isFinite(form.streamingCrf) ? Math.min(51, Math.max(0, Math.round(form.streamingCrf))) : 28
     settingsCache.value = { ...s }
     toast.success('已恢复默认设置')
   } catch (e) {
@@ -574,6 +583,7 @@ onMounted(async () => {
     if (form.easytier.kcpProxy && form.easytier.quicProxy) form.easytier.quicProxy = false
     form.streaming720pBitrateMbps = clampBitrate(form.streaming720pBitrateMbps)
     form.streaming1080pBitrateMbps = clampBitrate(form.streaming1080pBitrateMbps)
+    form.streamingCrf = Number.isFinite(form.streamingCrf) ? Math.min(51, Math.max(0, Math.round(form.streamingCrf))) : 28
     appPaths.value = paths
     players.value = detected
     await refreshComponents()
@@ -941,7 +951,7 @@ onUnmounted(() => {
 
     <CollapsibleCard
       id="settings-group-transcode"
-      title="一键压制"
+      title="一键压制默认参数"
       class="scroll-mt-4"
       :class="highlightGroup === 'transcode' ? 'ring-2 ring-primary/70' : ''"
       :accent="openGroup === 'transcode'"
@@ -949,7 +959,24 @@ onUnmounted(() => {
       @update:open="(v) => setGroup('transcode', v)"
     >
       <div class="space-y-1.5">
-        <Label>720P 码率（Mbps）</Label>
+        <Label>默认画质（CRF）</Label>
+        <Input type="number" :min="0" :max="51" :step="1" :model-value="String(form.streamingCrf)" class="w-32" @update:model-value="setStreamingCrf" />
+        <p class="text-xs text-muted-foreground">默认 28；数值越小画质越高、文件通常越大。</p>
+      </div>
+      <Separator />
+      <div class="space-y-1.5">
+        <Label>默认编码预设</Label>
+        <Select v-model="form.streamingPreset" :options="[
+          { value: 'fast', label: 'fast（推荐，编码较快）' },
+          { value: 'medium', label: 'medium（均衡）' },
+          { value: 'slow', label: 'slow（编码较慢）' },
+          { value: 'veryslow', label: 'veryslow（最慢）' },
+        ]" class="w-64" />
+        <p class="text-xs text-muted-foreground">主要影响编码耗时；硬件编码器会映射到相近速度档。</p>
+      </div>
+      <Separator />
+      <div class="space-y-1.5">
+        <Label>720P 峰值码率上限（Mbps）</Label>
         <Input
           type="number"
           :min="1"
@@ -959,11 +986,11 @@ onUnmounted(() => {
           class="w-32"
           @update:model-value="setBitrate('streaming720pBitrateMbps', $event)"
         />
-        <p class="text-xs text-muted-foreground">720p 及以下源文件的瞬时码率上限（峰值上限，非平均码率）。实际码率由画质（CRF，默认 24）决定，不会超过此值；范围 1-100，保留两位小数（默认 4）</p>
+        <p class="text-xs text-muted-foreground">720p 及以下源文件的编码器峰值约束；短时码率仍可能波动。范围 1-100 Mbps（默认 4）。</p>
       </div>
       <Separator />
       <div class="space-y-1.5">
-        <Label>1080P+ 码率（Mbps）</Label>
+        <Label>1080P+ 峰值码率上限（Mbps）</Label>
         <Input
           type="number"
           :min="1"
@@ -973,7 +1000,7 @@ onUnmounted(() => {
           class="w-32"
           @update:model-value="setBitrate('streaming1080pBitrateMbps', $event)"
         />
-        <p class="text-xs text-muted-foreground">高于 720p 源文件（含降采样到 1080p）的瞬时码率上限（峰值上限，非平均码率）。实际码率由画质（CRF，默认 24）决定，不会超过此值；范围 1-100，保留两位小数（默认 8）</p>
+        <p class="text-xs text-muted-foreground">高于 720p 的源文件（输出最高降至 1080p）；编码器峰值约束，短时码率仍可能波动。范围 1-100 Mbps（默认 8）。</p>
       </div>
       <Separator />
       <div class="space-y-1.5">
