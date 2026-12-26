@@ -1,6 +1,6 @@
 import { reactive } from 'vue'
 import type { MediaItem } from './api'
-import { transcodeStreamingItem, tunnelStore, frpStore, lanListenAvailable, settingsCache } from './store'
+import { transcodeStreamingItem, tunnelStore, lanListenAvailable, settingsCache } from './store'
 import { getUploadBaseline } from './api'
 import { toast, errMsg } from './toast'
 
@@ -9,7 +9,7 @@ let reminderPending = false
 
 export async function maybeRemindAfterCopy(item: MediaItem, mode: 'localhost' | 'lan' | 'tunnel', actualItem = item) {
   if (reminderPending || copyReminder.open || item.sourceKind === 'online' || actualItem.sourceKind === 'online') return
-  const shareable = lanListenAvailable.value || settingsCache.value?.listenMode === 'lan' || tunnelStore.running || frpStore.running || mode === 'lan' || mode === 'tunnel'
+  const shareable = lanListenAvailable.value || settingsCache.value?.listenMode === 'lan' || tunnelStore.running || mode === 'lan' || mode === 'tunnel'
   if (!shareable || !actualItem.durationMs || actualItem.durationMs <= 0 || !actualItem.fileSize) return
   reminderPending = true
   try {

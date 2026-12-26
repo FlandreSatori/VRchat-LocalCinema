@@ -64,7 +64,6 @@ const form = reactive<Settings>({
   easytierCorePath: '',
   easytierCliPath: '',
   cloudflaredPath: '',
-  frpcPath: '',
   downloadDir: '',
   streamBufferKb: 256,
   disablePowerThrottling: true,
@@ -384,14 +383,6 @@ async function browseCloudflared() {
   try {
     const p = await pickExe('选择 cloudflared 可执行文件')
     if (p) form.cloudflaredPath = p
-  } catch (e) {
-    toast.error(errMsg(e))
-  }
-}
-async function browseFrpc() {
-  try {
-    const p = await pickExe('选择 frpc 可执行文件')
-    if (p) form.frpcPath = p
   } catch (e) {
     toast.error(errMsg(e))
   }
@@ -776,10 +767,10 @@ onUnmounted(() => {
       </template>
 
       <h3 class="text-sm font-medium">内置组件</h3>
-      <div v-for="kind in (['ffmpeg', 'easytier', 'cloudflared', 'frp'] as const)" :key="kind" class="space-y-2 rounded-md border border-border p-3">
+      <div v-for="kind in (['ffmpeg', 'easytier', 'cloudflared'] as const)" :key="kind" class="space-y-2 rounded-md border border-border p-3">
         <div class="flex items-center justify-between gap-2">
           <div class="flex items-center gap-2">
-            <span class="text-sm font-medium">{{ componentOf(kind)?.label ?? (kind === 'ffmpeg' ? 'FFmpeg' : kind === 'easytier' ? 'EasyTier' : kind === 'frp' ? 'frpc' : 'cloudflared') }}</span>
+            <span class="text-sm font-medium">{{ componentOf(kind)?.label ?? (kind === 'ffmpeg' ? 'FFmpeg' : kind === 'easytier' ? 'EasyTier' : 'cloudflared') }}</span>
             <Badge v-if="componentOf(kind)" :variant="sourceVariant(componentOf(kind)!)">
               {{ sourceText(componentOf(kind)!) }}
             </Badge>
@@ -808,9 +799,6 @@ onUnmounted(() => {
           </span>
         </div>
         <p v-if="progressText(kind)" class="text-xs text-muted-foreground">{{ progressText(kind) }}</p>
-        <p v-if="kind === 'frp'" class="text-xs text-muted-foreground">
-          frpc 由 SakuraFrp 分发，自动下载会从官方镜像解析当前最新版本（含 Sakura 定制补丁）。
-        </p>
       </div>
 
       <Separator />
@@ -872,20 +860,6 @@ onUnmounted(() => {
           </Button>
         </div>
         <p class="text-xs text-muted-foreground">用于「公网隧道」快速分享；隧道开关在「HTTP 服务」页面。</p>
-      </div>
-
-      <Separator />
-      <h3 class="text-sm font-medium">frp 隧道手动路径</h3>
-      <div class="space-y-1.5">
-        <Label>frpc 路径</Label>
-        <div class="flex gap-2">
-          <Input v-model="form.frpcPath" placeholder="留空则依次检测内置目录和 PATH" class="flex-1" />
-          <Button variant="outline" @click="browseFrpc">
-            <FolderOpen class="h-4 w-4" />
-            浏览…
-          </Button>
-        </div>
-        <p class="text-xs text-muted-foreground">frpc 需从 SakuraFrp 等服务面板下载；启动参数与隧道开关在「HTTP 服务 · 公网隧道」。</p>
       </div>
 
       <Separator />

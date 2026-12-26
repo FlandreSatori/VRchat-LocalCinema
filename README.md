@@ -50,7 +50,7 @@
 
 1. 下载 release
 
-   - **base 包**未内置 ffmpeg、easytier-cli 、 cloudflared 与 Frpc（可按需选择自动下载）
+   - **base 包**未内置 FFmpeg、EasyTier 和 cloudflared（可按需选择自动下载）
    - **full 包**开箱即用
 
    解压到任意目录运行`VRchat-Localcinema.exe`
@@ -72,11 +72,11 @@ http://127.0.0.1:17001/视频文件名.mp4
 
 ### 不组网直接分享（公网隧道）
 
-1. 启动CloudFlare隧道。
+1. 在「HTTP 服务 → 公网隧道」启动 Cloudflare 快速隧道。
 2. 等待状态变为「已连接」，在媒体库「复制链接」窗口选择「公网隧道」，分享生成的 HTTPS 播放链接。
-3. 用完点击「停止隧道」。修改 HTTP 端口或停止 HTTP 服务也会关闭隧道
+3. 用完点击「停止隧道」。修改 HTTP 端口或停止 HTTP 服务也会关闭隧道。
 
-4. Sakura  Frp同理
+如果申请临时地址时出现 `quick tunnel provisioning failed with status 429`，说明 Cloudflare 限制了创建请求。请稍后再试，避免连续重启，也可改用 EasyTier 组网。
 
 ---
 

@@ -18,7 +18,7 @@ import {
   type ComponentDownloadProgress,
   type UnlistenFn,
 } from '../lib/api'
-import { largeMediaItems, tunnelStore as tunnel, applyTunnelStatus, frpStore } from '../lib/store'
+import { largeMediaItems, tunnelStore as tunnel, applyTunnelStatus } from '../lib/store'
 import { confirmDialog } from '../lib/confirm'
 import { toast, errMsg } from '../lib/toast'
 
@@ -161,7 +161,7 @@ onUnmounted(() => {
         <Badge :variant="badge.variant">{{ badge.text }}</Badge>
       </div>
       <div class="flex gap-2">
-        <Button v-if="!tunnel.running" :disabled="tunnelOperating !== '' || missing || frpStore.running" @click="operate('start')">
+        <Button v-if="!tunnel.running" :disabled="tunnelOperating !== '' || missing" @click="operate('start')">
           <Play class="h-4 w-4" />
           {{ tunnelOperating === 'start' ? '启动中…' : '启动隧道' }}
         </Button>
@@ -172,12 +172,11 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <p class="text-xs text-muted-foreground">请搭配魔法使用。</p>
-
-    <!-- 公网隧道二选一 -->
-    <p v-if="frpStore.running" class="text-xs text-amber-600 dark:text-amber-400">
-      frp 隧道正在运行
-    </p>
+    <div class="space-y-1 text-sm leading-relaxed">
+      <p class="font-medium text-amber-700 dark:text-amber-400">不推荐用快速隧道多人观影</p>
+      <p class="text-muted-foreground">快速隧道仅供临时测试，申请可能被限流，也不保证持续在线。Cloudflare 对视频分发有限制，多人同时播放还可能耗尽房主的上传带宽，导致卡顿或中断。</p>
+      <p><strong>建议提前分发视频：</strong>请每位观众在开播前下载同一份视频，保留相同文件名并导入本程序。房主复制「本地模式」链接，大家就能从各自的电脑播放。</p>
+    </div>
 
     <!-- 缺少 cloudflared：引导下载 -->
     <div

@@ -5,8 +5,6 @@ import {
   getSettings,
   getTunnelStatus,
   onTunnelStatusChanged,
-  getFrpStatus,
-  onFrpStatusChanged,
   listMedia,
   importFiles,
   transcodeStreamingCopy,
@@ -21,7 +19,6 @@ import {
   type ServerStatus,
   type Settings,
   type TunnelStatus,
-  type FrpStatus,
   type ConvertTask,
 } from './api'
 
@@ -106,21 +103,6 @@ export const tunnelStore = reactive<TunnelStatus>({
 
 export function applyTunnelStatus(status: TunnelStatus) {
   if (status.revision >= tunnelStore.revision) Object.assign(tunnelStore, status)
-}
-
-/// frp 公网隧道状态（与 Cloudflare 隧道并列展示在「公网隧道」分组）
-export const frpStore = reactive<FrpStatus>({
-  running: false,
-  ready: false,
-  tunnelCount: 0,
-  port: null,
-  error: null,
-  params: '',
-  revision: 0,
-})
-
-export function applyFrpStatus(status: FrpStatus) {
-  if (status.revision >= frpStore.revision) Object.assign(frpStore, status)
 }
 
 /// 转码 / 分段 / HLS 任务状态：id -> { kind, percent, status }
@@ -263,8 +245,6 @@ export async function initStore() {
   // 先订阅再拉取快照；revision 保证迟到的快照不会覆盖较新的事件。
   await onTunnelStatusChanged(applyTunnelStatus)
   getTunnelStatus().then(applyTunnelStatus).catch(() => {})
-  await onFrpStatusChanged(applyFrpStatus)
-  getFrpStatus().then(applyFrpStatus).catch(() => {})
   listConvertTasks()
     .then(applyConvertTasks)
     .catch(() => {})

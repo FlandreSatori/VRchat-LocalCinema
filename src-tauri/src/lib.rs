@@ -7,7 +7,6 @@ pub mod easytier;
 pub mod estimate;
 pub mod error;
 pub mod external_player;
-pub mod frp;
 pub mod http_server;
 pub mod hwaccel;
 pub mod logger;
@@ -44,8 +43,6 @@ pub fn exit_app(app: &AppHandle, state: &AppState) {
     if let Err(e) = state.traffic_stats.finish() {
         tracing::warn!("退出时保存流量统计失败: {}", e);
     }
-    // frpc 是本程序拉起的子进程，强制结束进程不会触发析构，这里先送终止信号，避免留下孤儿进程占着隧道
-    state.frp.stop_detached();
     // 强制销毁所有窗口（destroy 会立即销毁而不触发 CloseRequested 事件）
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.destroy();
@@ -225,7 +222,6 @@ pub fn run() {
                 exiting: AtomicBool::new(false),
                 easytier: easytier::EasytierManager::new(paths.data_dir.clone()),
                 tunnel: tunnel::TunnelManager::new(),
-                frp: frp::FrpManager::new(),
                 convert_queue: convert_queue::ConvertQueue::default(),
                 hls_jobs: RwLock::new(std::collections::HashSet::new()),
                 hwaccel_caps: hwaccel_caps_rx,
@@ -266,25 +262,6 @@ pub fn run() {
                     tracing::error!("HTTP 服务自动启动失败: {}", e);
                 }
                 let _ = handle.emit("server-status-changed", server.status());
-
-                // 按设置自动拉起 frp 公网隧道（依赖 HTTP 服务已就绪）
-                let frp_cfg = settings_for_start.frp.clone();
-                if frp_cfg.auto_start && !frp_cfg.launch_params.trim().is_empty() {
-                    let settings_now = st.current_settings();
-                    let (bin, _) = components::frpc_binary(&settings_now, &st.paths);
-                    match bin {
-                        Some(bin) => {
-                            if let Err(e) = st
-                                .frp
-                                .start(&handle, &bin, &frp_cfg, server.status().port)
-                                .await
-                            {
-                                tracing::warn!("frp 隧道自动启动失败: {}", e);
-                            }
-                        }
-                        None => tracing::warn!("配置了 frp 自动启动，但未检测到 frpc"),
-                    }
-                }
             });
 
             // 系统托盘：刷新播放进度、上传带宽和设备数
@@ -385,10 +362,6 @@ pub fn run() {
             commands::start_tunnel,
             commands::stop_tunnel,
             commands::build_tunnel_url,
-            commands::get_frp_status,
-            commands::start_frp,
-            commands::stop_frp,
-            commands::read_frp_output,
             commands::get_easytier_status,
             commands::start_easytier,
             commands::stop_easytier,

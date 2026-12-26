@@ -1,7 +1,7 @@
 # VRchat-LocalCinema portable packaging script
 # Produces in dist-portable:
 #   VRchat-LocalCinema-v<version>-base.zip   app only, zipped (components can be auto/manual downloaded in-app)
-#   VRchat-LocalCinema-v<version>-full\      app + workspace components\ copied as-is, NOT zipped
+#   VRchat-LocalCinema-v<version>-full\      app + supported workspace components, NOT zipped
 # Usage:
 #   powershell -File scripts\package-portable.ps1
 # Note: keep this file ASCII-only; Windows PowerShell 5.1 misparses non-BOM UTF-8.
@@ -61,7 +61,13 @@ try {
         Copy-Item (Join-Path $root "README.md") (Join-Path $stage "README.md") -Force
 
         if ($WithComponents) {
-            Copy-Item -Recurse -Force $componentsDir (Join-Path $stage "components")
+            $dest = New-Item -ItemType Directory -Path (Join-Path $stage "components")
+            foreach ($kind in 'ffmpeg', 'easytier', 'cloudflared') {
+                $source = Join-Path $componentsDir $kind
+                if (Test-Path -LiteralPath $source -PathType Container) {
+                    Copy-Item -LiteralPath $source -Destination $dest.FullName -Recurse -Force
+                }
+            }
         }
 
         if ($SkipZip) {
@@ -81,7 +87,7 @@ try {
 
     New-Package -Name "VRchat-LocalCinema-v$appVersion-base"
     if ($fullReady) {
-        # Full package is staged as a plain folder only (no zip): components\ is copied as-is.
+        # Full package is staged as a plain folder only (no zip).
         New-Package -Name "VRchat-LocalCinema-v$appVersion-full" -WithComponents -SkipZip
     } else {
         Write-Warning "components\ incomplete (need ffmpeg\ffmpeg.exe+ffprobe.exe and easytier\easytier-core.exe+easytier-cli.exe) - full folder skipped."

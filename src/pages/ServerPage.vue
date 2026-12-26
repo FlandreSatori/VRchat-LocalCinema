@@ -6,7 +6,6 @@ import Button from '../components/ui/Button.vue'
 import Badge from '../components/ui/Badge.vue'
 import CollapsibleCard from '../components/ui/CollapsibleCard.vue'
 import CloudflareTunnelCard from '../components/CloudflareTunnelCard.vue'
-import FrpCard from '../components/FrpCard.vue'
 import { startServer, stopServer, restartServer, getRecentLogs, type LogEntry } from '../lib/api'
 import { serverStore, applyServerStatus } from '../lib/store'
 import { formatTime } from '../lib/format'
@@ -16,7 +15,7 @@ const operating = ref<'' | 'start' | 'stop' | 'restart'>('')
 const logs = ref<LogEntry[]>([])
 const logsLoading = ref(false)
 
-/// 「公网隧道」分组默认展开；两条隧道（Cloudflare / frp）以分隔线并列，同时只能运行一个
+/// 「公网隧道」分组默认展开
 const tunnelsOpen = ref(true)
 
 const statusBadge = computed(() => {
@@ -104,10 +103,8 @@ onMounted(() => {
       </div>
     </Card>
 
-    <CollapsibleCard v-model:open="tunnelsOpen" title="公网隧道（二选一）">
+    <CollapsibleCard v-model:open="tunnelsOpen" title="公网隧道">
       <CloudflareTunnelCard />
-      <div class="border-t border-border" />
-      <FrpCard />
     </CollapsibleCard>
 
     <Card class="p-5">

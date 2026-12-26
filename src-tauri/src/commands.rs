@@ -12,7 +12,6 @@ use crate::components::{self, ComponentKind, ComponentStatus};
 use crate::easytier::{self, EasytierStatus, RoomInfo};
 use crate::error::{AppError, AppResult};
 use crate::external_player::{self, PlayerInfo};
-use crate::frp::FrpStatus;
 use crate::http_server::{HttpServer, ServerStatus};
 use crate::hwaccel::HwAccelCapabilities;
 use crate::logger::LogEntry;
@@ -48,8 +47,6 @@ pub struct AppState {
     pub easytier: easytier::EasytierManager,
     /// Cloudflare 快速隧道（无需组网即可公网分享）
     pub tunnel: crate::tunnel::TunnelManager,
-    /// frp 公网隧道（SakuraFrp 等服务，本程序只负责启动/停止 frpc）
-    pub frp: crate::frp::FrpManager,
     /// 转码任务队列（按任务序列执行）
     pub convert_queue: crate::convert_queue::ConvertQueue,
     /// 正在进行的 HLS 转码任务（媒体 id）
@@ -185,15 +182,9 @@ pub async fn save_settings(
     }
 
     // 端口改变会令现有隧道回源地址失效；关闭旧隧道，由用户手动重新开启。
-    if old.port != settings.port {
-        if state.tunnel.status().running {
-            state.tunnel.stop(&app).await?;
-            tracing::info!("HTTP 端口变化，已关闭公网隧道，请重新启动以生成新链接");
-        }
-        if state.frp.status().running {
-            state.frp.stop(&app).await?;
-            tracing::info!("HTTP 端口变化，已停止 frp 隧道，请在面板同步隧道回源端口后重新启动");
-        }
+    if old.port != settings.port && state.tunnel.status().running {
+        state.tunnel.stop(&app).await?;
+        tracing::info!("HTTP 端口变化，已关闭公网隧道，请重新启动以生成新链接");
     }
 
     {
@@ -280,7 +271,6 @@ pub async fn start_server(app: AppHandle, state: State<'_, AppState>) -> AppResu
 pub async fn stop_server(app: AppHandle, state: State<'_, AppState>) -> AppResult<ServerStatus> {
     let _network = state.network_operation.lock().await;
     state.tunnel.stop(&app).await?;
-    state.frp.stop(&app).await?;
     state.server.stop();
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     AppState::emit_status(&app, &state.server);
@@ -312,7 +302,6 @@ pub async fn restart_server(app: AppHandle, state: State<'_, AppState>) -> AppRe
     AppState::emit_status(&app, &server);
     if result.is_err() {
         state.tunnel.stop(&app).await?;
-        state.frp.stop(&app).await?;
     }
     result?;
     Ok(server.status())
@@ -1295,7 +1284,6 @@ pub async fn get_components_status(state: State<'_, AppState>) -> AppResult<Vec<
         components::status(ComponentKind::Ffmpeg, &settings, &state.paths),
         components::status(ComponentKind::Easytier, &settings, &state.paths),
         components::status(ComponentKind::Cloudflared, &settings, &state.paths),
-        components::status(ComponentKind::Frp, &settings, &state.paths),
     ])
 }
 
@@ -1361,10 +1349,6 @@ pub async fn start_tunnel(app: AppHandle, state: State<'_, AppState>) -> AppResu
         state.server.start(&settings.bind_ip(), settings.port).await?;
         AppState::emit_status(&app, &state.server);
     }
-    // Cloudflare 快速隧道与 frp 隧道二选一：开启本隧道前先停掉另一个
-    if state.frp.status().running {
-        let _ = state.frp.stop(&app).await;
-    }
     let status = state.tunnel.start(&app, &bin, state.server.status().port).await?;
     tracing::info!("[操作] 启动 Cloudflare 隧道");
     Ok(status)
@@ -1405,58 +1389,6 @@ pub async fn build_tunnel_url(state: State<'_, AppState>, id: String) -> AppResu
     );
     tracing::info!("[操作] 生成公网隧道链接: {}", item.title);
     Ok(url)
-}
-
-// ===== frp 公网隧道（SakuraFrp 等服务，本程序只负责启停 frpc） =====
-
-#[tauri::command]
-pub async fn get_frp_status(state: State<'_, AppState>) -> AppResult<FrpStatus> {
-    Ok(state.frp.status())
-}
-
-#[tauri::command]
-pub async fn start_frp(app: AppHandle, state: State<'_, AppState>) -> AppResult<FrpStatus> {
-    let _network = state.network_operation.lock().await;
-    let settings = state.current_settings();
-    let (bin, _) = components::frpc_binary(&settings, &state.paths);
-    let bin = bin.ok_or_else(|| {
-        AppError::Msg(
-            "未检测到 frpc，请在「设置 · 内置组件」手动下载后指定路径或放入内置组件目录"
-                .to_string(),
-        )
-    })?;
-    // 隧道转发的是本机媒体服务，确保 HTTP 服务在运行
-    if !state.server.status().running {
-        state.server.start(&settings.bind_ip(), settings.port).await?;
-        AppState::emit_status(&app, &state.server);
-    }
-    // Cloudflare 快速隧道与 frp 隧道二选一：开启本隧道前先停掉另一个
-    if state.tunnel.status().running {
-        let _ = state.tunnel.stop(&app).await;
-    }
-    let result = state
-        .frp
-        .start(&app, &bin, &settings.frp, state.server.status().port)
-        .await;
-    match &result {
-        Ok(_) => tracing::info!("[操作] 启动 frp 隧道"),
-        Err(e) => tracing::warn!("[操作] 启动 frp 隧道失败: {}", e),
-    }
-    result
-}
-
-#[tauri::command]
-pub async fn stop_frp(app: AppHandle, state: State<'_, AppState>) -> AppResult<FrpStatus> {
-    let _network = state.network_operation.lock().await;
-    let status = state.frp.stop(&app).await?;
-    tracing::info!("[操作] 停止 frp 隧道");
-    Ok(status)
-}
-
-/// frpc 运行输出（最近一块），供「公网隧道」页展示
-#[tauri::command]
-pub async fn read_frp_output(state: State<'_, AppState>) -> AppResult<String> {
-    Ok(state.frp.read_output())
 }
 
 // ===== EasyTier 组网 =====

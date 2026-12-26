@@ -277,8 +277,9 @@ async fn monitor(
                 ));
             }
             if let Some(message) = failure {
-                let message = with_logs(&message, &tail);
-                tracing::warn!(target: "cloudflared", "{}", message);
+                let diagnostic = with_logs(&message, &tail);
+                tracing::warn!(target: "cloudflared", "{}", diagnostic);
+                let message = tunnel_error(diagnostic);
                 let mut child = inner.child.take();
                 // 在释放状态锁前发送终止信号，避免新实例启动后旧实例仍运行。
                 if let Some(child) = child.as_mut() {
@@ -316,6 +317,17 @@ fn push_log(tail: &mut VecDeque<String>, line: &str) {
     tail.push_back(line.chars().take(512).collect());
 }
 
+fn tunnel_error(diagnostic: String) -> String {
+    if diagnostic.lines().any(|line| {
+        line.to_ascii_lowercase()
+            .split_once("quick tunnel provisioning failed with status ")
+            .is_some_and(|(_, status)| status.split(|c: char| !c.is_ascii_digit()).next() == Some("429"))
+    }) {
+        return "Cloudflare 暂时限制了快速隧道申请（HTTP 429），未能生成公网地址。请稍后再试，不要连续点击启动。".to_string();
+    }
+    diagnostic
+}
+
 fn with_logs(message: &str, tail: &VecDeque<String>) -> String {
     if tail.is_empty() {
         return message.to_string();
@@ -343,6 +355,21 @@ fn extract_url(line: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_quick_tunnel_provisioning_429_gets_a_short_message() {
+        let mut tail = VecDeque::new();
+        push_log(&mut tail, "INF Requesting new quick Tunnel on trycloudflare.com...");
+        push_log(&mut tail, "quick tunnel provisioning failed with status 503");
+        push_log(&mut tail, "upstream returned status 429");
+        let diagnostic = with_logs("已退出", &tail);
+        assert_eq!(tunnel_error(diagnostic.clone()), diagnostic);
+
+        push_log(&mut tail, "quick tunnel provisioning failed with status 429");
+        let error = tunnel_error(with_logs("已退出", &tail));
+        assert!(error.contains("HTTP 429") && error.contains("稍后再试"));
+        assert!(!error.contains("最近日志"));
+    }
 
     #[test]
     fn parses_only_quick_tunnel_hostnames() {
