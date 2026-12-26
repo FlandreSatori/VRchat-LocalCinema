@@ -2,7 +2,7 @@
 
 > 面向 VRChat 观影场景的 Windows 本地视频媒体库与 HTTP 分享工具：导入视频、检测格式兼容性、必要时一键转码，再把链接交给支持 HTTP 视频播放的播放器；也可通过内置 EasyTier 与朋友组建虚拟局域网，互相共享媒体库。
 
-![Version](https://img.shields.io/badge/version-1.6.1-orange.svg)
+![Version](https://img.shields.io/badge/version-1.7.4-orange.svg)
 [![Tauri](https://img.shields.io/badge/Tauri-2.x-blue.svg)](https://tauri.app/)
 [![License declaration](https://img.shields.io/badge/license%20declaration-MIT-blue.svg)](#许可证)
 
@@ -43,8 +43,6 @@
 ## 快速开始
 
 我是小白，完全不懂github，看这里→[小白请读我](https://github.com/FlandreSatori/VRchat-LocalCinema/blob/main/%E5%B0%8F%E7%99%BD%E8%AF%B7%E8%AF%BB%E6%88%91.md)
-
-转码和一键压制参数说明→[转码与一键压制说明](转码说明.md)
 
 ### 使用发布版
 
@@ -136,11 +134,11 @@ data/
 
 因此当房主设置了播放连接为本地链接（比如`http://127.0.0.1:17001/test.mp4`）时，播放器会在自己电脑上寻找对应的视频并播放。
 
-未安装本程序或未下载并拖入视频的玩家无法播放。
+⚠️未安装本程序或未下载并拖入视频的玩家无法播放。
 
 ### 那能否让公网或异地朋友在不提前下载视频文件的时候直接观影？
 
-可以。详情见教程文档。
+可以，但不推荐。详情见小白教程文档。
 
 ### 为什么封面或时长为空？
 
@@ -153,14 +151,6 @@ data/
 ### 同名文件可以同时导入吗？
 
 不能。
-
-### 关闭窗口后服务还在吗？
-
-默认关闭行为是退出程序，退出前会停止 HTTP 服务。若选择“最小化到托盘”，关闭窗口只会隐藏界面，服务继续运行；可从托盘菜单显示窗口或退出程序。
-
-### VRChat 播放不了某个视频怎么办？
-
-不在白名单内的文件会在媒体库标记「不支持」并显示具体原因。可在卡片右键菜单选择「一键压制为流媒体 MP4」（AV1 + AAC，体积更小、适合网络播放）；也可以使用分段转码先生成一段可播放的视频尽快开演。
 
 ### 为什么程序提示「运行在临时目录」并退出？
 

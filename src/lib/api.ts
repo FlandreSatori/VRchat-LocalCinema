@@ -424,8 +424,8 @@ export interface ProbeEstimate {
 export function loadEstimateSource(id: string, options?: TranscodeOptions, requestId?: string): Promise<EstimateSource> {
   return invoke('load_estimate_source', { id, options, requestId })
 }
-export function probeTranscodeEstimate(id: string, requestId: string, options: TranscodeOptions): Promise<ProbeEstimate> {
-  return invoke('probe_transcode_estimate', { id, requestId, options })
+export function probeTranscodeEstimate(id: string, requestId: string, options: TranscodeOptions, force = false): Promise<ProbeEstimate> {
+  return invoke('probe_transcode_estimate', { id, requestId, options, force })
 }
 export function cancelTranscodeEstimate(requestId: string): Promise<void> {
   return invoke('cancel_transcode_estimate', { requestId })

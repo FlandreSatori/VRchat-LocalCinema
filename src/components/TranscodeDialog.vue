@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { createTranscodeEstimator, type TranscodeEstimate } from '../lib/transcodeEstimator'
-import { ChevronDown, Subtitles, Info } from 'lucide-vue-next'
+import { ChevronDown, Subtitles, Info, Gauge, LoaderCircle } from 'lucide-vue-next'
 import Dialog from './ui/Dialog.vue'
 import Select, { type SelectOption } from './ui/Select.vue'
 import Button from './ui/Button.vue'
@@ -111,6 +111,10 @@ function currentAudio(): MediaStreamInfo | undefined {
     : audioStreams.value.find((s) => s.isDefault) ?? audioStreams.value[0]
 }
 const videoCopyable = computed(() => currentVideo()?.copyable ?? false)
+const audioCopyable = computed(() => currentAudio()?.copyable ?? false)
+const videoOptionsLocked = computed(() => videoMode.value === 'copy' && videoCopyable.value && !subtitleChoice.value.startsWith('burn'))
+const audioOptionsLocked = computed(() => audioStream.value === 'none' || (audioMode.value === 'copy' && audioCopyable.value))
+const estimateBusy = ref(false)
 
 // ===== 选项列表 =====
 const totalMs = computed(() => {
@@ -148,7 +152,7 @@ const scopeOptions = computed<SelectOption[]>(() => [
 
 const strategyOptions: SelectOption[] = [
   { value: 'smart', label: '智能推荐（自动选最优方案）' },
-  { value: 'audio', label: '仅转音频（视频直拷，画质无损、速度快）' },
+  { value: 'audio', label: '仅转音频（复制视频流，画质不变、速度快）' },
   { value: 'full', label: '完整转码（H.264 + AAC）' },
   { value: 'custom', label: '自定义（下面各项自行选择）' },
 ]
@@ -245,13 +249,13 @@ const audioSampleRateOptions: SelectOption[] = [
   { value: '22050', label: '22050 Hz' },
 ]
 const videoModeOptions = computed<SelectOption[]>(() => [
-  { value: 'copy', label: videoCopyable.value ? '直拷（不改画面，需可直拷）' : '直拷（当前视频不可直拷，将自动重编码）' },
+  { value: 'copy', label: videoCopyable.value ? '复制视频流（不重新编码，画面不变）' : '复制视频流（当前格式不支持，将自动重新编码）' },
   { value: 'h264', label: 'H.264（兼容性最好）' },
   { value: 'h265', label: 'H.265 / HEVC（更小体积）' },
   { value: 'av1', label: 'AV1（体积最小，编码慢）' },
 ])
 const audioModeOptions: SelectOption[] = [
-  { value: 'copy', label: '直拷（不改音频，需可直拷）' },
+  { value: 'copy', label: '复制音频流（不重新编码，音质不变）' },
   { value: 'aac', label: 'AAC（推荐，兼容性好）' },
 ]
 const faststartOptions: SelectOption[] = [
@@ -311,7 +315,7 @@ function applyStrategy(s: string) {
     videoMode.value = 'copy'
     audioMode.value = 'aac'
     subtitleChoice.value = 'drop'
-    // 直拷不改画面，分辨率必须保持原始
+    // 复制视频流不改画面，分辨率必须保持原始
     resolution.value = 'original'
   } else if (s === 'full') {
     videoMode.value = 'h264'
@@ -354,10 +358,10 @@ watch(
   { flush: 'sync' }
 )
 
-/// 直拷与缩放不能并存：直拷要求画面保持原样，改变分辨率必须重编码
-const resolutionLocked = computed(() => videoMode.value === 'copy')
-watch(videoMode, (mode) => {
-  if (mode === 'copy') resolution.value = 'original'
+/// 复制视频流时无法应用编码参数或缩放；字幕烧录/格式不兼容会改走重新编码。
+const resolutionLocked = videoOptionsLocked
+watch([videoMode, videoCopyable, subtitleChoice], () => {
+  if (videoOptionsLocked.value) resolution.value = 'original'
 }, { flush: 'sync' })
 
 // 打开、切媒体和关闭均使旧请求失效；迟到结果不能覆盖当前表单。
@@ -367,6 +371,7 @@ watch(
     const ticket = ++loadGeneration
     ++submitGeneration
     submitting.value = false
+    estimateBusy.value = false
     void estimator.cancel()
     estimate.value = null
     loading.value = false
@@ -398,10 +403,12 @@ watch(
 // ===== 结果说明 =====
 const planSummary = computed(() => {
   const parts: string[] = [scope.value === 'segment' ? '分段转码' : '整段转码']
-  const v = videoMode.value === 'copy' ? '视频直拷（无损）' : `视频 ${videoMode.value === 'h265' ? 'H.265' : videoMode.value.toUpperCase()}`
+  const v = videoMode.value === 'copy' && videoCopyable.value && !burnNeedsReencode.value
+    ? '复制视频流（画面不变）'
+    : `视频 ${videoMode.value === 'h265' ? 'H.265' : videoMode.value === 'copy' ? 'H.264' : videoMode.value.toUpperCase()}`
   parts.push(videoMode.value === 'copy' && subtitleChoice.value.startsWith('burn') ? '视频 H.264（字幕烧录需重编码）' : v)
   if (audioStream.value === 'none') parts.push('无音频')
-  else parts.push(audioMode.value === 'copy' ? '音频直拷' : `音频 AAC ${audioBitrate.value}`)
+  else parts.push(audioMode.value === 'copy' && audioCopyable.value ? '复制音频流' : `音频 AAC ${audioBitrate.value}`)
   const [mode, index] = subtitleChoice.value.split(':')
   const chosenSub = mode === 'burn' ? subtitleStreams.value.find(s => String(s.index) === index) : undefined
   parts.push(
@@ -432,7 +439,7 @@ function collect(): TranscodeOptions {
     subtitleStream: isDrop ? null : Number(idx),
     subtitleGraphic: subStream?.graphicSubtitle ?? null,
     videoMode: videoMode.value as TranscodeOptions['videoMode'],
-    resolution: videoMode.value === 'copy' ? 'original' : resolution.value,
+    resolution: videoOptionsLocked.value ? 'original' : resolution.value,
     audioMode: audioMode.value as TranscodeOptions['audioMode'],
     crf: Number(crf.value),
     preset: preset.value,
@@ -441,11 +448,28 @@ function collect(): TranscodeOptions {
     audioChannels: Number(audioChannels.value),
     audioSampleRate: Number(audioSampleRate.value),
     faststart: faststart.value === 'on',
-    maxVideoBitrate: videoMode.value === 'copy' || maxVideoBitrate.value === 'off' ? null : maxVideoBitrate.value,
-    videoBufferSize: videoMode.value === 'copy' || maxVideoBitrate.value === 'off'
+    maxVideoBitrate: videoOptionsLocked.value || maxVideoBitrate.value === 'off' ? null : maxVideoBitrate.value,
+    videoBufferSize: videoOptionsLocked.value || maxVideoBitrate.value === 'off'
       ? null
       : `${Number(maxVideoBitrate.value.replace(/k$/i, ''))}k`,
   }
+}
+
+async function forceEstimate() {
+  const id = props.item?.id
+  if (!id || loading.value || submitting.value || videoOptionsLocked.value || estimateBusy.value) return
+  estimateBusy.value = true
+  try {
+    await estimator.estimate(id, collect(), value => { estimate.value = value }, true)
+  } finally {
+    estimateBusy.value = false
+  }
+}
+
+function cancelForcedEstimate() {
+  estimateBusy.value = false
+  if (estimate.value) estimate.value = { ...estimate.value, status: 'failed', manualSample: false, reason: '实测已取消；当前估算仍未经过片段校准。' }
+  void estimator.cancel()
 }
 
 const collectedOptions = computed(collect)
@@ -462,6 +486,8 @@ watch(
 )
 const estimateStatus = computed(() => {
   if (!estimate.value) return '等待源信息'
+  if (estimate.value.manualSample && estimate.value.status === 'complete') return '片段实测参考'
+  if (estimate.value.status === 'failed' && estimate.value.reason.startsWith('实测已取消')) return '实测已取消'
   return { loading: '读取源参数中', waiting: '经验估算 · 等待采样', probing: '经验估算 · 正在探测', complete: estimate.value.layer === 'L2' ? '短样本参考' : '经验估算', failed: '探测不可用' }[estimate.value.status]
 })
 const estimateSpeed = computed(() => estimate.value?.duration && estimate.value.seconds
@@ -475,7 +501,7 @@ function estimateTime(seconds: number | null): string {
 }
 const estimateRange = computed(() => {
   if (estimate.value?.seconds == null) return ''
-  const margin = estimate.value.layer === 'L2' ? 0.1 : 0.35
+  const margin = estimate.value.manualSample ? 0.25 : estimate.value.layer === 'L2' ? 0.1 : 0.35
   return `${estimateTime(estimate.value.seconds * (1 - margin))} – ${estimateTime(estimate.value.seconds * (1 + margin))}`
 })
 const firstEstimateSeconds = computed(() => {
@@ -486,6 +512,7 @@ const firstEstimateSeconds = computed(() => {
 function closeDialog() {
   ++loadGeneration
   ++submitGeneration
+  estimateBusy.value = false
   void estimator.cancel()
   emit('update:open', false)
 }
@@ -603,25 +630,25 @@ async function submit() {
           </div>
           <div>
             <div class="mb-1 text-xs font-medium text-muted-foreground">编码预设</div>
-            <Select v-model="preset" :options="presetOptions" />
+            <Select v-model="preset" :options="presetOptions" :disabled="videoOptionsLocked" />
           </div>
           <div>
             <div class="mb-1 text-xs font-medium text-muted-foreground">画质（CRF）</div>
-            <Select v-model="crf" :options="crfOptions" />
+            <Select v-model="crf" :options="crfOptions" :disabled="videoOptionsLocked" />
           </div>
           <div>
             <div class="mb-1 text-xs font-medium text-muted-foreground">峰值码率上限</div>
-            <Select v-model="maxVideoBitrate" :options="maxVideoBitrateOptions" :disabled="videoMode === 'copy'" />
+            <Select v-model="maxVideoBitrate" :options="maxVideoBitrateOptions" :disabled="videoOptionsLocked" />
             <p class="mt-1 text-xs text-muted-foreground">仅对视频重编码生效；限制越低，网络突发越小。设置上限后，复杂画面可能因限峰而降低画质。</p>
           </div>
           <div>
             <div class="mb-1 text-xs font-medium text-muted-foreground">分辨率</div>
             <Select v-model="resolution" :options="resolutionOptions" :disabled="resolutionLocked" />
-            <p v-if="resolutionLocked" class="mt-1 text-xs text-muted-foreground">视频直拷时画面不变，无法缩放分辨率。</p>
+            <p v-if="resolutionLocked" class="mt-1 text-xs text-muted-foreground">复制视频流时画面不变，无法缩放分辨率。</p>
           </div>
           <div>
             <div class="mb-1 text-xs font-medium text-muted-foreground">像素格式</div>
-            <Select v-model="pixFmt" :options="pixFmtOptions" />
+            <Select v-model="pixFmt" :options="pixFmtOptions" :disabled="videoOptionsLocked" />
           </div>
           <div>
             <div class="mb-1 text-xs font-medium text-muted-foreground">音频编码</div>
@@ -629,15 +656,15 @@ async function submit() {
           </div>
           <div>
             <div class="mb-1 text-xs font-medium text-muted-foreground">音频码率</div>
-            <Select v-model="audioBitrate" :options="audioBitrateOptions" />
+            <Select v-model="audioBitrate" :options="audioBitrateOptions" :disabled="audioOptionsLocked" />
           </div>
           <div>
             <div class="mb-1 text-xs font-medium text-muted-foreground">声道</div>
-            <Select v-model="audioChannels" :options="audioChannelsOptions" />
+            <Select v-model="audioChannels" :options="audioChannelsOptions" :disabled="audioOptionsLocked" />
           </div>
           <div>
             <div class="mb-1 text-xs font-medium text-muted-foreground">采样率</div>
-            <Select v-model="audioSampleRate" :options="audioSampleRateOptions" />
+            <Select v-model="audioSampleRate" :options="audioSampleRateOptions" :disabled="audioOptionsLocked" />
           </div>
           <div>
             <div class="mb-1 text-xs font-medium text-muted-foreground">网络边下边播优化（faststart）</div>
@@ -662,14 +689,22 @@ async function submit() {
           v-if="burnNeedsReencode"
           class="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-600"
         >
-          烧录字幕需要重新编码视频，将改用 H.264 而非直拷。
+          烧录字幕需要重新编码视频，将改用 H.264 而非复制视频流。
         </p>
       </div>
 
       <div v-if="estimate" class="rounded-md border border-border px-3 py-2 text-xs">
         <div class="flex items-center justify-between gap-3">
           <span class="font-medium">预计转码耗时</span>
-          <span class="text-muted-foreground">{{ estimateStatus }}</span>
+          <div class="flex items-center gap-2">
+            <span class="text-muted-foreground">{{ estimateStatus }}</span>
+            <Button v-if="estimateBusy" variant="outline" size="sm" @click="cancelForcedEstimate">
+              <LoaderCircle class="h-3.5 w-3.5 animate-spin" />停止实测
+            </Button>
+            <Button v-else variant="outline" size="sm" :disabled="loading || submitting || videoOptionsLocked" @click="forceEstimate">
+              <Gauge class="h-3.5 w-3.5" />实测当前设置
+            </Button>
+          </div>
         </div>
         <div v-if="estimate.seconds != null" class="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground">
           <span>{{ estimateTime(estimate.seconds) }}</span>
@@ -678,6 +713,8 @@ async function submit() {
           <span v-if="estimate.fps">{{ Math.round(estimate.fps) }} fps</span>
         </div>
         <p class="mt-1 text-muted-foreground">{{ estimate.reason }}</p>
+        <p v-if="videoOptionsLocked" class="mt-1 text-muted-foreground">当前复制视频流，不需要视频编码；切换为视频编码后可进行片段实测。</p>
+        <p v-else class="mt-1 text-muted-foreground">手动实测会按当前编码器和参数，测试视频中段约 8 秒样本；期间会短时占用 CPU 或 GPU。</p>
         <p v-if="scope === 'segment' && firstEstimateSeconds != null" class="mt-1 text-muted-foreground">
           第一段预计 {{ estimateTime(firstEstimateSeconds) }}
         </p>

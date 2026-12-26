@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import Dialog from './ui/Dialog.vue'
 import Select, { type SelectOption } from './ui/Select.vue'
 import Button from './ui/Button.vue'
@@ -30,6 +30,8 @@ const audioChannels = ref('0')
 const audioSampleRate = ref('0')
 const faststart = ref('on')
 const subtitleMode = ref('drop')
+const videoOptionsLocked = computed(() => videoMode.value === 'copy')
+const audioOptionsLocked = computed(() => audioMode.value === 'copy')
 
 /// 正在套用预设（此时各字段的变更不应把方式改回「自定义」）
 let applying = false
@@ -37,11 +39,11 @@ let applying = false
 // ===== 选项列表 =====
 const strategyOptions: SelectOption[] = [
   { value: 'full', label: '完整转码（H.264 + AAC）' },
-  { value: 'audio', label: '仅转音频（视频直拷，画质无损、速度快）' },
+  { value: 'audio', label: '仅转音频（复制视频流，画质不变、速度快）' },
   { value: 'custom', label: '自定义（下面各项自行选择）' },
 ]
 const videoModeOptions: SelectOption[] = [
-  { value: 'copy', label: '直拷（不改画面，需可直拷）' },
+  { value: 'copy', label: '复制视频流（不重新编码，画面不变）' },
   { value: 'h264', label: 'H.264（兼容性最好）' },
   { value: 'h265', label: 'H.265 / HEVC（更小体积）' },
   { value: 'av1', label: 'AV1（体积最小，编码慢）' },
@@ -81,7 +83,7 @@ const pixFmtOptions: SelectOption[] = [
   { value: 'yuv420p10le', label: 'yuv420p10le（10bit，H.265 用）' },
 ]
 const audioModeOptions: SelectOption[] = [
-  { value: 'copy', label: '直拷（不改音频，需可直拷）' },
+  { value: 'copy', label: '复制音频流（不重新编码，音质不变）' },
   { value: 'aac', label: 'AAC（推荐，兼容性好）' },
 ]
 const audioBitrateOptions: SelectOption[] = [
@@ -121,7 +123,7 @@ function applyStrategy(s: string) {
   if (s === 'audio') {
     videoMode.value = 'copy'
     audioMode.value = 'aac'
-    // 直拷不改画面，分辨率必须保持原始
+    // 复制视频流不改画面，分辨率必须保持原始
     resolution.value = 'original'
     subtitleMode.value = 'drop'
   } else if (s === 'full') {
@@ -167,10 +169,9 @@ watch(
   { flush: 'sync' }
 )
 
-/// 直拷与缩放不能并存：直拷要求画面保持原样，改变分辨率必须重编码
-const resolutionLocked = ref(false)
+/// 复制视频流时不能应用编码参数或缩放。
+const resolutionLocked = videoOptionsLocked
 watch(videoMode, (mode) => {
-  resolutionLocked.value = mode === 'copy'
   if (mode === 'copy') resolution.value = 'original'
 }, { flush: 'sync' })
 
@@ -189,7 +190,7 @@ function submit() {
     subtitleStream: null,
     subtitleGraphic: null,
     videoMode: videoMode.value as TranscodeOptions['videoMode'],
-    resolution: videoMode.value === 'copy' ? 'original' : resolution.value,
+    resolution: videoOptionsLocked.value ? 'original' : resolution.value,
     crf: Number(crf.value),
     preset: preset.value,
     pixFmt: pixFmt.value,
@@ -226,19 +227,19 @@ function submit() {
         <div>
           <div class="mb-1 text-xs font-medium text-muted-foreground">分辨率</div>
           <Select v-model="resolution" :options="resolutionOptions" :disabled="resolutionLocked" />
-          <p v-if="resolutionLocked" class="mt-1 text-xs text-muted-foreground">视频直拷时画面不变，无法缩放分辨率。</p>
+          <p v-if="resolutionLocked" class="mt-1 text-xs text-muted-foreground">复制视频流时画面不变，无法缩放分辨率。</p>
         </div>
         <div>
           <div class="mb-1 text-xs font-medium text-muted-foreground">画质（CRF）</div>
-          <Select v-model="crf" :options="crfOptions" />
+          <Select v-model="crf" :options="crfOptions" :disabled="videoOptionsLocked" />
         </div>
         <div>
           <div class="mb-1 text-xs font-medium text-muted-foreground">编码预设</div>
-          <Select v-model="preset" :options="presetOptions" />
+          <Select v-model="preset" :options="presetOptions" :disabled="videoOptionsLocked" />
         </div>
         <div>
           <div class="mb-1 text-xs font-medium text-muted-foreground">像素格式</div>
-          <Select v-model="pixFmt" :options="pixFmtOptions" />
+          <Select v-model="pixFmt" :options="pixFmtOptions" :disabled="videoOptionsLocked" />
         </div>
         <div>
           <div class="mb-1 text-xs font-medium text-muted-foreground">网络边下边播优化（faststart）</div>
@@ -254,15 +255,15 @@ function submit() {
         </div>
         <div>
           <div class="mb-1 text-xs font-medium text-muted-foreground">音频码率</div>
-          <Select v-model="audioBitrate" :options="audioBitrateOptions" />
+          <Select v-model="audioBitrate" :options="audioBitrateOptions" :disabled="audioOptionsLocked" />
         </div>
         <div>
           <div class="mb-1 text-xs font-medium text-muted-foreground">声道</div>
-          <Select v-model="audioChannels" :options="audioChannelsOptions" />
+          <Select v-model="audioChannels" :options="audioChannelsOptions" :disabled="audioOptionsLocked" />
         </div>
         <div>
           <div class="mb-1 text-xs font-medium text-muted-foreground">采样率</div>
-          <Select v-model="audioSampleRate" :options="audioSampleRateOptions" />
+          <Select v-model="audioSampleRate" :options="audioSampleRateOptions" :disabled="audioOptionsLocked" />
         </div>
       </div>
 

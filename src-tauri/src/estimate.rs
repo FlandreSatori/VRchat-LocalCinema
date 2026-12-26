@@ -211,6 +211,7 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
 const SUBTITLE_TIMEOUT: Duration = Duration::from_secs(30);
 /// 单次视频采样编码的超时；慢编码器（如 AV1）编码几十帧可能明显超过 3 秒。
 const SAMPLE_TIMEOUT: Duration = Duration::from_secs(60);
+const FORCED_SAMPLE_TIMEOUT: Duration = Duration::from_secs(180);
 async fn run(
     binary: &Path,
     args: &[String],
@@ -418,12 +419,25 @@ fn sample_positions(duration: f64) -> Vec<f64> {
         vec![duration * 0.2, duration * 0.5, duration * 0.8]
     }
 }
+fn forced_sample(duration: f64, fps: f64) -> (f64, u32) {
+    let sample_duration = if duration < 8.0 {
+        duration * 0.8
+    } else {
+        8.0
+    };
+    let frames = (sample_duration * fps).floor().max(1.0) as u32;
+    let start = ((duration - sample_duration) / 2.0).max(0.0);
+    (start, frames)
+}
 fn probe_args(
     input: &str,
     options: &TranscodeOptions,
     sub: Option<&Path>,
     start: f64,
     frames: u32,
+    hwaccel_caps: &crate::hwaccel::HwAccelCapabilities,
+    encoder_pref: crate::hwaccel::EncoderPreference,
+    dimensions: Option<(u32, u32)>,
 ) -> Vec<String> {
     let mut video = options.clone();
     video.include_audio = Some(false);
@@ -432,7 +446,7 @@ fn probe_args(
         video.subtitle_stream = None;
     }
     video.faststart = Some(false);
-    let mut args = transcode::build_args(input, Path::new("-"), &video, sub, Some(start), None, &crate::hwaccel::HwAccelCapabilities::default(), crate::hwaccel::EncoderPreference::Software, None);
+    let mut args = transcode::build_args(input, Path::new("-"), &video, sub, Some(start), None, hwaccel_caps, encoder_pref, dimensions);
     args.pop();
     // 恢复原片字幕时间，再恢复样本内时间，与分段执行路径相同。
     if video.burn_subtitles() {
@@ -459,13 +473,13 @@ fn completed_frames(output: &str) -> u32 {
         .max()
         .unwrap_or(0)
 }
-fn differential(a: &ProcessResult, b: &ProcessResult) -> Option<f64> {
+fn differential(a: &ProcessResult, b: &ProcessResult, minimum_frames: u32) -> Option<f64> {
     // 采样点靠近片尾时第二次运行可能到不了 45 帧（短尾）；
     // 只要差分帧数足够（>= 预期 40 帧的一半）就仍可作为有效样本。
     let fa = completed_frames(&a.stdout);
     let fb = completed_frames(&b.stdout);
     let dt = b.elapsed - a.elapsed;
-    if fb.saturating_sub(fa) < 20 || dt < 0.05 {
+    if fb.saturating_sub(fa) < minimum_frames || dt < 0.05 {
         return None;
     }
     let fps = (fb - fa) as f64 / dt;
@@ -479,7 +493,9 @@ pub async fn probe_transcode_estimate(
     id: String,
     request_id: String,
     options: TranscodeOptions,
+    force: Option<bool>,
 ) -> AppResult<ProbeEstimate> {
+    let force = force.unwrap_or(false);
     let cancel = estimator.begin(&request_id);
     // 新请求先取消旧请求，旧子进程 kill + wait 完成后才释放 gate。
     let _guard = estimator.gate.lock().await;
@@ -500,12 +516,14 @@ pub async fn probe_transcode_estimate(
         r
     };
     if options.effective_video_mode() == "copy" {
-        return Ok(fail(result, "直拷按磁盘吞吐估算，不运行视频编码探测"));
+        return Ok(fail(result, "复制视频流不需要视频编码；按磁盘吞吐估算，不运行视频编码探测"));
     }
     let Some((duration, _fps)) = source.profile.duration.zip(source.profile.fps) else {
         return Ok(fail(result, "缺少有效时长或帧率，无法获得可信探测样本"));
     };
     let settings = state.current_settings();
+    let hwaccel_caps = state.wait_for_hwaccel_caps().await;
+    let encoder_pref = settings.encoder_preference.unwrap_or_default();
     let (ffmpeg, _) = components::ffmpeg_binary(&settings, &state.paths);
     let Some(ffmpeg) = ffmpeg else {
         return Ok(fail(result, "未检测到 FFmpeg，回落经验估算"));
@@ -564,15 +582,34 @@ pub async fn probe_transcode_estimate(
     // 单个采样点失败（片尾短尾、局部坏帧、单次超时等）不再中止整个探测，
     // 记录最后一次错误，继续尝试其余采样点。
     let mut last_error: Option<String> = None;
-    for position in sample_positions(duration) {
+    let positions = if force {
+        vec![forced_sample(duration, source.profile.fps.unwrap_or(30.0)).0]
+    } else {
+        sample_positions(duration)
+    };
+    for position in positions {
         let mut pair = Vec::new();
-        for frames in [5, 45] {
-            let args = probe_args(&input, &options, subtitle.as_deref(), position, frames);
+        let long_sample_frames = if force {
+            forced_sample(duration, source.profile.fps.unwrap_or(30.0)).1
+        } else {
+            45
+        };
+        for frames in [5, long_sample_frames] {
+            let args = probe_args(
+                &input,
+                &options,
+                subtitle.as_deref(),
+                position,
+                frames,
+                &hwaccel_caps,
+                encoder_pref,
+                source.profile.width.zip(source.profile.height),
+            );
             match run(
                 &ffmpeg,
                 &args,
                 subtitle.as_deref().and_then(Path::parent),
-                SAMPLE_TIMEOUT,
+                if force { FORCED_SAMPLE_TIMEOUT } else { SAMPLE_TIMEOUT },
                 &cancel,
             )
             .await
@@ -588,12 +625,17 @@ pub async fn probe_transcode_estimate(
             }
         }
         if pair.len() == 2 {
-            if let Some(fps) = differential(&pair[0], &pair[1]) {
+            let minimum_frames = if force {
+                long_sample_frames.saturating_sub(5).saturating_mul(7) / 10
+            } else {
+                20
+            };
+            if let Some(fps) = differential(&pair[0], &pair[1], minimum_frames.max(3)) {
                 result.samples.push(fps);
             }
         }
     }
-    let required = if duration < 15.0 { 1 } else { 2 };
+    let required = if force || duration < 15.0 { 1 } else { 2 };
     if result.samples.len() < required {
         let reason = match &last_error {
             Some(e) => format!("有效差分样本不足，回落经验估算（{e}）"),
@@ -603,7 +645,7 @@ pub async fn probe_transcode_estimate(
     }
     let lo = result.samples.iter().copied().fold(f64::INFINITY, f64::min);
     let hi = result.samples.iter().copied().fold(0.0, f64::max);
-    if hi / lo > 3.0 {
+    if !force && hi / lo > 3.0 {
         return Ok(fail(result, "样本吞吐差异过大，暂不校准，回落经验估算"));
     }
     result.fps =
@@ -715,7 +757,16 @@ mod tests {
             audio_stream: Some(2),
             ..Default::default()
         };
-        let a = probe_args("movie.mkv", &o, Some(Path::new("sub.ass")), 20.0, 45);
+        let a = probe_args(
+            "movie.mkv",
+            &o,
+            Some(Path::new("sub.ass")),
+            20.0,
+            45,
+            &crate::hwaccel::HwAccelCapabilities::default(),
+            crate::hwaccel::EncoderPreference::Software,
+            None,
+        );
         let text = a.join(" ");
         // transcode.rs 的 AV1 编码器已由 libaom-av1 改为 SVT-AV1，估算需复用真实编码器参数
         assert!(text.contains("libsvtav1"));
@@ -724,6 +775,29 @@ mod tests {
         assert!(!text.contains("-map 0:2"));
         assert!(!text.contains("-map 0:3"));
         assert!(a.iter().position(|s| s == "-ss") < a.iter().position(|s| s == "-i"));
+    }
+    #[test]
+    fn probe_uses_selected_hardware_encoder() {
+        let options = TranscodeOptions {
+            video_mode: Some("h264".into()),
+            ..Default::default()
+        };
+        let capabilities = crate::hwaccel::HwAccelCapabilities {
+            h264: vec!["h264_nvenc".into()],
+            ..Default::default()
+        };
+        let args = probe_args(
+            "movie.mkv",
+            &options,
+            None,
+            20.0,
+            240,
+            &capabilities,
+            crate::hwaccel::EncoderPreference::Nvenc,
+            Some((1920, 1080)),
+        );
+        assert!(args.windows(2).any(|pair| pair == ["-c:v", "h264_nvenc"]));
+        assert!(args.windows(2).any(|pair| pair == ["-frames:v", "240"]));
     }
     #[test]
     fn only_completed_differential_samples_calibrate() {
@@ -735,11 +809,15 @@ mod tests {
             stdout: "frame=45\n".into(),
             elapsed: 1.4,
         };
-        assert!((differential(&a, &b).unwrap() - 40.0).abs() < 0.001);
+        assert!((differential(&a, &b, 20).unwrap() - 40.0).abs() < 0.001);
         b.stdout = "frame=20\n".into();
-        assert_eq!(differential(&a, &b), None);
+        assert_eq!(differential(&a, &b, 20), None);
         assert_eq!(sample_positions(10.0), vec![3.0]);
         assert_eq!(sample_positions(100.0), vec![20.0, 50.0, 80.0]);
+        let (start, frames) = forced_sample(100.0, 30.0);
+        assert_eq!(start, 46.0);
+        assert_eq!(frames, 240);
+        assert_eq!(forced_sample(5.0, 30.0).1, 120);
     }
     #[test]
     fn differential_tolerates_short_tail_positions() {
@@ -753,13 +831,13 @@ mod tests {
             stdout: "frame=30\n".into(),
             elapsed: 1.4,
         };
-        assert!((differential(&a, &b).unwrap() - 25.0).abs() < 0.001);
+        assert!((differential(&a, &b, 20).unwrap() - 25.0).abs() < 0.001);
         // 差分帧数不足 20 时仍拒绝，避免启动开销污染样本
         let b2 = ProcessResult {
             stdout: "frame=22\n".into(),
             elapsed: 1.4,
         };
-        assert_eq!(differential(&a, &b2), None);
+        assert_eq!(differential(&a, &b2, 20), None);
     }
     #[cfg(windows)]
     #[tokio::test]

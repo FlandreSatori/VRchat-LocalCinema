@@ -11,6 +11,7 @@ export interface TranscodeEstimate {
   status: 'loading' | 'waiting' | 'probing' | 'complete' | 'failed'
   /** 经验估算与短样本都不保证整片精度。 */
   confidence: 'heuristic' | 'sampled' | 'unavailable'
+  manualSample?: boolean
   reason: string
   calibrationK: number
   effectiveOptions: TranscodeOptions
@@ -86,7 +87,7 @@ export function estimateL1(source: EstimateSource, weights = DEFAULT_ESTIMATOR_W
   }
   if (!positive(seconds)) seconds = null
   const reason = seconds === null ? '源参数不足，无法估算耗时'
-    : mode === 'copy' ? '直拷按 300 MB/s + AAC 时长 / 80 估算；跳过编码采样'
+    : mode === 'copy' ? '复制视频流按磁盘吞吐估算；不运行视频编码采样'
       : `经验估算 ±35%（参考范围，非精度保证）${mode === 'av1' ? '；按 SVT-AV1 估算' : ''}`
   return { layer: 'L1', seconds, fps, duration, status: 'complete', confidence: seconds === null ? 'unavailable' : 'heuristic',
     reason, calibrationK: k, effectiveOptions: o }
@@ -151,7 +152,7 @@ export function createTranscodeEstimator(config: EstimatorConfig = {}) {
     queue = result.catch(() => {})
     return result
   }
-  function estimate(id: string, options: TranscodeOptions, onUpdate?: (result: TranscodeEstimate) => void): Promise<TranscodeEstimate | null> {
+  function estimate(id: string, options: TranscodeOptions, onUpdate?: (result: TranscodeEstimate) => void, forceSample = false): Promise<TranscodeEstimate | null> {
     const key = sourceKey(id, options)
     void stop(key)
     if (disposed) return Promise.resolve(null)
@@ -203,7 +204,7 @@ export function createTranscodeEstimator(config: EstimatorConfig = {}) {
             const l1 = local(source)
             if (videoMode(l1.effectiveOptions) === 'copy') { finish(l1); return }
             publish({ ...l1, status: 'probing' })
-            const probe = await enqueue(key, 'probe', current, requestId => deps.probe(id, requestId, requested))
+            const probe = await enqueue(key, 'probe', current, requestId => deps.probe(id, requestId, requested, forceSample))
             if (!probe || !current()) return
             if (!positive(probe.fps) || !positive(source.profile.totalFrames) || !probe.samples.length || probe.reason) {
               finish({ ...l1, status: 'failed', reason: `采样失败，回落经验估算：${probe.reason || '无有效 FPS / 帧数 / 样本'}` })
@@ -223,7 +224,8 @@ export function createTranscodeEstimator(config: EstimatorConfig = {}) {
             const audioSeconds = Math.max(0, baseline.seconds - source.profile.totalFrames / baseline.fps)
             finish({ ...baseline, layer: 'L2', seconds: source.profile.totalFrames / probe.fps + audioSeconds, fps: probe.fps,
               status: 'complete', confidence: 'sampled', calibrationK: nextK,
-              reason: `短样本参考 ±10%（${probe.samples.length} 个有效点），非整片精度保证；未覆盖全部内容与封装 I/O${videoMode(normalized.effectiveOptions) === 'av1' ? '；SVT-AV1' : ''}` })
+              manualSample: forceSample,
+              reason: `${forceSample ? '手动片段实测' : '短样本参考'}（${probe.samples.length} 个有效点），非整片精度保证；未覆盖全部内容与封装 I/O${videoMode(normalized.effectiveOptions) === 'av1' ? '；SVT-AV1' : ''}` })
           } catch (error) {
             if (!current()) return
             const fallback = source ? local(source) : { layer: 'L1' as const, seconds: null, fps: null, duration: null,
@@ -232,7 +234,7 @@ export function createTranscodeEstimator(config: EstimatorConfig = {}) {
             if (!source && pending?.key === key) pending = undefined
           }
         })()
-      }, 400)
+      }, forceSample ? 0 : 400)
     })
   }
   return {

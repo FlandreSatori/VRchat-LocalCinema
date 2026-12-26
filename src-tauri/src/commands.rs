@@ -60,7 +60,7 @@ impl AppState {
         self.settings.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    async fn wait_for_hwaccel_caps(&self) -> Arc<HwAccelCapabilities> {
+    pub(crate) async fn wait_for_hwaccel_caps(&self) -> Arc<HwAccelCapabilities> {
         let mut receiver = self.hwaccel_caps.clone();
         loop {
             if let Some(caps) = receiver.borrow_and_update().clone() {

@@ -68,7 +68,7 @@ function doTranscode() {
           方案一 · 用本软件转码为 AAC（推荐，100% 可靠）
         </h3>
         <p class="text-muted-foreground">
-          把音轨转成 AAC、视频原样直拷（画质无损、速度快）。转出的新视频可直接在 VRChat 播放，
+          把音轨转成 AAC、视频复制流（画面不变、速度快）。转出的新视频可直接在 VRChat 播放，
           无需安装任何系统组件。
         </p>
         <Button size="sm" class="mt-2" @click="doTranscode">

@@ -941,12 +941,17 @@ onUnmounted(() => {
       <div class="space-y-1.5">
         <Label>默认编码预设</Label>
         <Select v-model="form.streamingPreset" :options="[
-          { value: 'fast', label: 'fast（推荐，编码较快）' },
-          { value: 'medium', label: 'medium（均衡）' },
+          { value: 'veryslow', label: 'veryslow（最慢，压缩效率高）' },
+          { value: 'slower', label: 'slower（更慢，压缩效率较高）' },
           { value: 'slow', label: 'slow（编码较慢）' },
-          { value: 'veryslow', label: 'veryslow（最慢）' },
+          { value: 'medium', label: 'medium（速度与体积均衡）' },
+          { value: 'fast', label: 'fast（默认，编码较快）' },
+          { value: 'faster', label: 'faster（更快）' },
+          { value: 'veryfast', label: 'veryfast（很快）' },
+          { value: 'superfast', label: 'superfast（极快）' },
+          { value: 'ultrafast', label: 'ultrafast（最快，压缩效率较低）' },
         ]" class="w-64" />
-        <p class="text-xs text-muted-foreground">主要影响编码耗时；硬件编码器会映射到相近速度档。</p>
+        <p class="text-xs text-muted-foreground">共 9 档。越慢通常越省空间但耗时越长；越快通常耗时越短但文件可能更大。硬件编码器会映射到相近速度档。</p>
       </div>
       <Separator />
       <div class="space-y-1.5">
